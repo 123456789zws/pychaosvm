@@ -31,21 +31,16 @@ jobs:
     permissions:
       contents: write # release needs write permission
     steps:
-      - uses: actions/checkout@v4
-      - name: Install poetry
-        run: pipx install poetry
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          # cache: poetry
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
 
       - name: Build dist
         id: build
         run: |
-          version=$(poetry version -s)
+          version=$(uv version --short)
           echo "version=$version" >> $GITHUB_ENV
 
-          poetry build
+          uv build
 
       - name: Upload to Release
         if: github.event_name != 'pull_request'
@@ -60,7 +55,7 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           urls: ${{ steps.upload.outputs.urls }}
-          GH_TOKEN: ${{ secrets.REPO_TOKEN }} # this is a fine-grained PAT
+          GH_TOKEN: ${{ secrets.INDEX_TOKEN }} # this is a fine-grained PAT
         run: |
           gh workflow -R ${{ env.index-repo }} run add.yml \
                       -f project=pychaosvm \

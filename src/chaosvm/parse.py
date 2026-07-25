@@ -1,7 +1,7 @@
 from base64 import b64decode
 from collections import defaultdict
 from hashlib import md5
-from typing import Any, Callable, Dict, Iterable, List, Union
+from typing import Any, Callable, Dict, Iterable, List, Tuple, Union
 from urllib.parse import unquote
 
 import pyjsparser as jsparser
@@ -19,6 +19,17 @@ def path_get(d: Union[dict, list], *path: Union[str, int]) -> Any:
     return o
 
 
+def path_get_default(d: Union[dict, list], *path: Union[str, int], default=None) -> Any:
+    o = d
+    for i in path:
+        if (isinstance(o, dict) and i not in o) or (
+            isinstance(o, list) and i >= len(o)  # type: ignore
+        ):
+            return default
+        o = o[i]  # type: ignore
+    return o
+
+
 def first(pred: Callable, it: Iterable):
     return next(filter(pred, it))
 
@@ -29,12 +40,28 @@ def parse_vm(vm_js: str, window: Window):
 
     bodies = [i for i in ast["body"] if i["type"] != "EmptyStatement"]
 
-    new_date = path_get(bodies, 0, "expression", "left", "property", "name")
-    window[new_date] = Date
-    date_attr = path_get(bodies, 1, "expression", "left", "property", "name")
-    window[date_attr] = lambda attr, args: getattr(Date, attr)(*args)
-    win_attr = path_get(bodies, 2, "expression", "left", "property", "name")
-    window[win_attr] = path_get(bodies, 2, "expression", "right", "raw")
+    nonliterals = []
+    for i in bodies:
+        if not isinstance(i, dict):
+            continue
+        if i["type"] == "ExpressionStatement":
+            right = path_get(i, "expression", "right")
+            if right["type"] == "Literal":
+                window[path_get(i, "expression", "left", "property", "name")] = right["raw"]
+                continue
+        nonliterals.append(i)
+
+    date_hashes = {
+        syntax_hash(
+            path_get(i, "expression", "right"), c := defaultdict(lambda: f"t{len(c)}")
+        ): path_get(i, "expression", "left", "property", "name")
+        for i in nonliterals
+        if i["type"] == "ExpressionStatement"
+    }
+    window[date_hashes["fun(){return new Date()}"]] = Date
+    window[date_hashes["fun(t0,t1){return Date[t0][apply](Date,t1)}"]] = (
+        lambda attr, args: getattr(Date, attr)(*args)
+    )
 
     stack_dcl = first(
         lambda i: i["type"] == "VariableDeclaration"
@@ -64,24 +91,49 @@ def parse_vm(vm_js: str, window: Window):
     return stack
 
 
-def parse_opcode_mapping(vm_declare: dict) -> Dict[int, int]:
-    """Parse operation-code mapping."""
-    params = vm_declare["params"]
-    G = {i["name"]: k for i, k in zip(params, ["p", "P", "window", "S"])}
-    dcl_content = path_get(vm_declare, "body", "body")
-    declares = [
+declare_parsers = [
+    lambda dcl_content: [
         i
         for d in dcl_content
-        if d["type"] == "VariableDeclaration" and (i := path_get(d, "declarations", 0, "init"))
-    ]
+        if d["type"] == "VariableDeclaration"
+        and (i := path_get_default(d, "declarations", 0, "init"))
+    ],
+    lambda dcl_content: [
+        i
+        for d in dcl_content
+        if d["type"] == "ForStatement"
+        and (i := path_get_default(d, "init", "declarations", 0, "init"))
+    ],
+]
+
+
+def try_get_declare_contents(vm_declare: dict) -> Tuple[int, List[dict]]:
+    for ver, f in enumerate(declare_parsers):
+        if dcl := f(vm_declare):
+            return ver, dcl
+    raise NotImplementedError("This version is not tested...")
+
+
+def parse_opcode_mapping(vm_declare: dict) -> Dict[int, int]:
+    """Parse operation-code mapping.
+
+    :raise RuntimeError: if op feature mismatch
+    """
+    params = vm_declare["params"]
+    G = {i["name"]: k for i, k in zip(params, ["p", "P", "window", "S"])}
+
+    version, declares = try_get_declare_contents(path_get(vm_declare, "body", "body"))
     op_def_list = first(lambda i: i["type"] == "ArrayExpression", declares)["elements"]
 
     d: Dict[int, int] = {}
     for i, func in enumerate(op_def_list):
         if func is not None:
-            c = defaultdict(lambda: f"t{len(c)-4}", G)
-            feat = syntax_hash(path_get(func, "body", "body"), c)
+            c = defaultdict(lambda: f"t{len(c) - 4}", G)
+            node = path_get(func, "body", "body")
+            feat = syntax_hash(node, c)
             h = md5(feat.encode()).hexdigest()
+            if h not in OP_FEATS:
+                raise RuntimeError("op feature mismatch", node)
             d[i] = OP_FEATS.index(h)
     return d
 

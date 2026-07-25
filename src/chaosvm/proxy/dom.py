@@ -217,7 +217,7 @@ class MediaQueryList(Proxy):
 
 class Window(Proxy, EventTarget):
     TCaptchaReferrer = "https://xui.ptlogin2.qq.com/cgi-bin/xlogin"
-    undefined = None
+    undefined = Undefined()
     document = Document()
     navigator = Navigator()
     console = Console()
@@ -263,8 +263,10 @@ class Window(Proxy, EventTarget):
     def location(self):
         return self.document.location
 
-    def btoa(self, s: str):
-        return b64encode(s.encode()).decode()
+    def btoa(self, s: Union[str, String]):
+        if isinstance(s, String):
+            s = s._s
+        return b64encode(s.encode("latin1")).decode()
 
     def setTimeout(self, cb: Function, ms: float):
         cb()
@@ -297,3 +299,18 @@ class Window(Proxy, EventTarget):
         if isinstance(encodedURI, String):
             encodedURI = encodedURI._s
         return unquote(encodedURI)
+
+    @property
+    def TDC_itoken(self) -> Optional[str]:
+        return self.localStorage.getItem("TDC_itoken") or self.sessionStorage.getItem("TDC_itoken")
+
+    @TDC_itoken.setter
+    def TDC_itoken(self, v: str):
+        self.localStorage.setItem("TDC_itoken", v)
+        self.sessionStorage.setItem("TDC_itoken", v)
+
+        if (cookie := self.document.cookie.rstrip()) and not cookie.rstrip().endswith(";"):
+            self.document.cookie += "; "
+        self.document.cookie += (
+            f"TDC_itoken={quote(v)}; expires=Tue, 19 Jan 2038 03:14:07 GMT; path=/"
+        )

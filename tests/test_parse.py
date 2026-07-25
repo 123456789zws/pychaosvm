@@ -5,9 +5,16 @@ from urllib.request import urlopen as get
 from pytest import fixture
 
 
-@fixture(scope="module")
-def vmjs() -> str:
-    with get("https://t.captcha.qq.com/tdc.js?app_data=7124050803564679168&t=636313065") as r:
+@fixture(
+    scope="module",
+    params=[
+        "https://t.captcha.qq.com/tdc.js?app_data=7124050803564679168&t=636313065",
+        "https://t.captcha.qq.com/tdc.js?app_data=7411568416589221888&t=831078078&appid=2064145836",
+        "https://turing.captcha.qcloud.com/tdc.js?app_data=7256590633187913728",
+    ],
+)
+def vmjs(request) -> str:
+    with get(request.param) as r:
         return decompress(r.read()).decode()
 
 
@@ -16,7 +23,7 @@ def test_parse(vmjs: str):
 
     stack = parse_vm(vmjs, win := Window())
     assert stack.opcode
-    assert len(stack.opmap) == 58
+    assert stack.opmap
 
 
 def test_execute(vmjs: str):
@@ -34,9 +41,20 @@ def test_execute(vmjs: str):
     assert len(collect) > 4
     assert "chaosvm" not in collect
 
-    tdc = prepare(vmjs, "", mouse_track=[(50, 42), (50, 55)])
+    tdc = prepare(vmjs, "", mouse_track=[(50, 42), (50, 55)], return_window=True).TDC
     collect = tdc.getData(None, True)
     collect = unquote(collect)
     assert isinstance(collect, str)
     assert len(collect) > 4
     assert "chaosvm" not in collect
+
+
+def test_tdc_token(vmjs: str):
+    from chaosvm import prepare
+
+    win = prepare(vmjs, "", return_window=True)
+    assert win.TDC_itoken
+    token1 = win.TDC_itoken
+
+    win = prepare(vmjs, "", TDC_itoken=token1, return_window=True)
+    assert win.TDC_itoken == token1
